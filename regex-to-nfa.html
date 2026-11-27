@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Regex to NFA</title>
+<style>
+:root{--bg:#f1f5f8;--panel:#fff;--ink:#14212b;--mute:#5d6e7b;--line:#cfd9e1;--acc:#0e6ba8;--ok:#1b8a5a;--bad:#c23b3b;--eps:#8a6d1f;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10181f;--panel:#17222b;--ink:#e6edf2;--mute:#93a4b1;--line:#2b3b48;--acc:#5db4ee;--ok:#4fcf93;--bad:#ff7b7b;--eps:#d9b95c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10181f;--panel:#17222b;--ink:#e6edf2;--mute:#93a4b1;--line:#2b3b48;--acc:#5db4ee;--ok:#4fcf93;--bad:#ff7b7b;--eps:#d9b95c;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:28px 16px 48px}
+h1{font:600 28px/1.2 Georgia,"Times New Roman",serif;margin:0 0 6px}
+p.sub{margin:0 0 20px;color:var(--mute);max-width:62ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+label{font-weight:600;font-size:14px;display:block;margin-bottom:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input[type=text]{flex:1;min-width:200px;font:18px ui-monospace,Menlo,Consolas,monospace;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+input:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:6px 12px}
+button.chip{font:14px ui-monospace,Menlo,Consolas,monospace}
+button.chip:hover{border-color:var(--acc)}
+.chips{margin-top:10px}
+#err{color:var(--bad);min-height:1.5em;margin-top:8px;font-size:14px}
+.meta{display:flex;gap:20px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin-bottom:10px}
+.meta b{color:var(--ink);font-family:ui-monospace,Menlo,Consolas,monospace}
+#graph{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+svg text{font-family:ui-monospace,Menlo,Consolas,monospace}
+.node circle{fill:var(--panel);stroke:var(--ink);stroke-width:1.6}
+.node.on circle{fill:var(--acc);stroke:var(--acc)}
+.node.on text{fill:#fff}
+.node text{fill:var(--ink);font-size:12px;text-anchor:middle;dominant-baseline:central}
+.edge{fill:none;stroke:var(--mute);stroke-width:1.4}
+.elab{font-size:13px;fill:var(--acc);text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:4px;font-weight:600}
+.elab.e{fill:var(--eps)}
+.arr{fill:var(--mute)}
+#res{margin-top:10px;font-weight:600}
+#res.ok{color:var(--ok)}#res.no{color:var(--bad)}
+table{border-collapse:collapse;font:14px ui-monospace,Menlo,Consolas,monospace;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}
+.tw{max-height:240px;overflow:auto}
+.key{font-size:14px;color:var(--mute);margin:0}
+.key code{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+<h1>Regular expression to NFA</h1>
+<p class="sub">Type a regular expression and see the ε-NFA built by Thompson’s construction. Supports <code>|</code> <code>*</code> <code>+</code> <code>?</code> <code>( )</code> <code>ε</code> and escapes like <code>\+</code>.</p>
+
+<div class="panel">
+  <label for="re">Regular expression</label>
+  <div class="row"><input type="text" id="re" value="(a|b)*abb" autocomplete="off" spellcheck="false"><button id="eps" type="button">Insert ε</button></div>
+  <div class="chips row" id="chips"></div>
+  <div id="err" role="alert"></div>
+</div>
+
+<div class="panel">
+  <div class="meta"><span>Postfix: <b id="pf">-</b></span><span>States: <b id="ns">-</b></span><span>Transitions: <b id="nt">-</b></span><span>Start: <b id="st">-</b></span><span>Accept: <b id="ac">-</b></span></div>
+  <div id="graph"></div>
+  <p class="key">Double circle is the accepting state. Arrow from the left marks the start. <code>ε</code> edges are shown in gold.</p>
+</div>
+
+<div class="panel">
+  <label for="test">Test a string</label>
+  <div class="row"><input type="text" id="test" placeholder="e.g. abababb" autocomplete="off" spellcheck="false"><button id="run" type="button">Test string</button></div>
+  <div id="res"></div>
+</div>
+
+<div class="panel">
+  <label>Transition table</label>
+  <div class="tw"><table id="tbl"></table></div>
+</div>
+</main>
+
+<script>
+// ===== Backend logic (same as backend/regex-nfa.js) =====
+function tokenize(re){const t=[];for(let i=0;i<re.length;i++){const c=re[i];
+ if(c==='\\'){i++;if(i>=re.length)throw new Error('Dangling backslash at end');t.push({type:'char',value:re[i]});}
+ else if(c==='ε')t.push({type:'eps'});
+ else if('|*+?()'.includes(c))t.push({type:'op',value:c});
+ else t.push({type:'char',value:c});}return t;}
+function addConcat(tk){const o=[];for(let i=0;i<tk.length;i++){const c=tk[i];o.push(c);const n=tk[i+1];if(!n)break;
+ const l=c.type!=='op'||[')','*','+','?'].includes(c.value);const r=n.type!=='op'||n.value==='(';
+ if(l&&r)o.push({type:'op',value:'.'});}return o;}
+const PREC={'|':1,'.':2,'*':3,'+':3,'?':3};
+function toPostfix(tk){const out=[],st=[];for(const t of tk){
+ if(t.type!=='op'){out.push(t);continue;}const v=t.value;
+ if(v==='(')st.push(t);
+ else if(v===')'){while(st.length&&st[st.length-1].value!=='(')out.push(st.pop());
+  if(!st.length)throw new Error('Mismatched parentheses: extra )');st.pop();}
+ else{while(st.length){const top=st[st.length-1];if(top.value!=='('&&PREC[top.value]>=PREC[v])out.push(st.pop());else break;}st.push(t);}}
+ while(st.length){const t=st.pop();if(t.value==='(')throw new Error('Mismatched parentheses: missing )');out.push(t);}return out;}
+function buildNFA(pf){let id=0;const tr=[];const ns=()=>id++;const ed=(f,t,s='ε')=>tr.push({from:f,to:t,symbol:s});const stack=[];
+ for(const t of pf){
+  if(t.type==='char'||t.type==='eps'){const s=ns(),f=ns();ed(s,f,t.type==='char'?t.value:'ε');stack.push({start:s,accept:f});}
+  else if(t.value==='.'){const B=stack.pop(),A=stack.pop();if(!A||!B)throw new Error('Invalid expression');ed(A.accept,B.start);stack.push({start:A.start,accept:B.accept});}
+  else if(t.value==='|'){const B=stack.pop(),A=stack.pop();if(!A||!B)throw new Error('"|" needs an expression on both sides');
+   const s=ns(),f=ns();ed(s,A.start);ed(s,B.start);ed(A.accept,f);ed(B.accept,f);stack.push({start:s,accept:f});}
+  else{const A=stack.pop();if(!A)throw new Error('"'+t.value+'" has nothing to repeat');const s=ns(),f=ns();
+   ed(s,A.start);ed(A.accept,f);if(t.value!=='?')ed(A.accept,A.start);if(t.value!=='+')ed(s,f);stack.push({start:s,accept:f});}}
+ if(stack.length!==1)throw new Error('Invalid expression');
+ return{states:[...Array(id).keys()],start:stack[0].start,accept:stack[0].accept,transitions:tr};}
+function regexToNFA(re){if(!re.length)throw new Error('Enter a regular expression');const pf=toPostfix(addConcat(tokenize(re)));
+ const nfa=buildNFA(pf);nfa.postfix=pf.map(t=>t.type==='eps'?'ε':t.value).join(' ');return nfa;}
+function closure(n,set){const st=[...set],c=new Set(set);while(st.length){const s=st.pop();for(const e of n.transitions)if(e.from===s&&e.symbol==='ε'&&!c.has(e.to)){c.add(e.to);st.push(e.to);}}return c;}
+function run(n,str){let cur=closure(n,new Set([n.start]));for(const ch of str){const nx=new Set();for(const s of cur)for(const e of n.transitions)if(e.from===s&&e.symbol===ch)nx.add(e.to);cur=closure(n,nx);}
+ return{ok:cur.has(n.accept),active:cur};}
+
+// ===== Frontend =====
+const $=id=>document.getElementById(id);let NFA=null;
+const SVGNS='http://www.w3.org/2000/svg';
+function el(n,a,p){const e=document.createElementNS(SVGNS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+
+function layout(n){const layer={[n.start]:0},q=[n.start];
+ while(q.length){const s=q.shift();for(const e of n.transitions)if(e.from===s&&!(e.to in layer)){layer[e.to]=layer[s]+1;q.push(e.to);}}
+ const cols={};n.states.forEach(s=>{(cols[layer[s]]??=[]).push(s);});
+ const pos={};let maxRows=1;const L=Object.keys(cols).length;
+ for(const l in cols){maxRows=Math.max(maxRows,cols[l].length);}
+ const H=Math.max(220,maxRows*80+160);
+ for(const l in cols){const c=cols[l];c.forEach((s,i)=>{pos[s]={x:70+l*90,y:H/2+(i-(c.length-1)/2)*80};});}
+ return{pos,W:140+L*90,H};}
+
+function draw(n,active){
+ const g=$('graph');g.innerHTML='';const {pos,W,H}=layout(n);
+ const svg=el('svg',{width:W,height:H,viewBox:`0 0 ${W} ${H}`},g);
+ const defs=el('defs',{},svg);const m=el('marker',{id:'ah',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);
+ el('path',{d:'M0 0L10 5L0 10z',class:'arr'},m);
+ // merge parallel edges
+ const map={};n.transitions.forEach(e=>{const k=e.from+'>'+e.to;(map[k]??=[]).push(e.symbol);});
+ const R=16;
+ for(const k in map){const [f,t]=k.split('>').map(Number);const a=pos[f],b=pos[t];const syms=[...new Set(map[k])];
+  const back=b.x<=a.x;let cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
+  if(back){const dx=Math.abs(a.x-b.x)/90;cy=Math.min(a.y,b.y)-35-14*dx;}
+  else if(a.y===b.y){cy-=0;}
+  // shorten endpoints toward control point
+  const sh=(p,c)=>{const dx=c.x-p.x,dy=c.y-p.y,d=Math.hypot(dx,dy)||1;return{x:p.x+dx/d*R,y:p.y+dy/d*R};};
+  const c={x:cx,y:cy};const p0=sh(a,back?c:b),p2=sh(b,back?c:a);
+  el('path',{d:`M${p0.x} ${p0.y}Q${cx} ${cy} ${p2.x} ${p2.y}`,class:'edge','marker-end':'url(#ah)'},svg);
+  const lx=.25*p0.x+.5*cx+.25*p2.x,ly=.25*p0.y+.5*cy+.25*p2.y-(back?0:7);
+  const isE=syms.length===1&&syms[0]==='ε';
+  const tx=el('text',{x:lx,y:ly,class:'elab'+(isE?' e':'')},svg);tx.textContent=syms.join(',');}
+ // start arrow
+ const sp=pos[n.start];el('path',{d:`M${sp.x-48} ${sp.y}L${sp.x-R-1} ${sp.y}`,class:'edge','marker-end':'url(#ah)'},svg);
+ n.states.forEach(s=>{const p=pos[s];const gr=el('g',{class:'node'+(active&&active.has(s)?' on':''),transform:`translate(${p.x},${p.y})`},svg);
+  el('circle',{r:R},gr);if(s===n.accept)el('circle',{r:R-4,style:'fill:none'},gr);
+  const t=el('text',{},gr);t.textContent='q'+s;});
+}
+
+function table(n){const t=$('tbl');t.innerHTML='<tr><th>From</th><th>Symbol</th><th>To</th></tr>'+
+ n.transitions.map(e=>`<tr><td>q${e.from}</td><td>${e.symbol.replace(/</g,'&lt;')}</td><td>q${e.to}</td></tr>`).join('');}
+
+function build(){
+ const re=$('re').value;$('err').textContent='';$('res').textContent='';$('res').className='';
+ try{NFA=regexToNFA(re);}catch(e){NFA=null;$('err').textContent=e.message;return;}
+ $('pf').textContent=NFA.postfix;$('ns').textContent=NFA.states.length;$('nt').textContent=NFA.transitions.length;
+ $('st').textContent='q'+NFA.start;$('ac').textContent='q'+NFA.accept;
+ draw(NFA);table(NFA);
+}
+function test(){if(!NFA)return;const s=$('test').value;const r=run(NFA,s);
+ draw(NFA,r.active);const d=$('res');d.className=r.ok?'ok':'no';
+ d.textContent=(s===''?'ε (empty string)':'"'+s+'"')+(r.ok?' is accepted':' is rejected');}
+
+['(a|b)*abb','a(b|c)*','(ab)*','0+','colou?r','cat|dog','(a|ε)b','a\\+b'].forEach(x=>{
+ const b=document.createElement('button');b.className='chip';b.type='button';b.textContent=x;
+ b.onclick=()=>{$('re').value=x;build();};$('chips').appendChild(b);});
+$('re').addEventListener('input',build);
+$('eps').onclick=()=>{const i=$('re');const p=i.selectionStart??i.value.length;i.value=i.value.slice(0,p)+'ε'+i.value.slice(i.selectionEnd??p);i.focus();i.setSelectionRange(p+1,p+1);build();};
+$('run').onclick=test;$('test').addEventListener('keydown',e=>{if(e.key==='Enter')test();});
+build();
+</script>
+</body>
+</html>
