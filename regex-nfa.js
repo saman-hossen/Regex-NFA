@@ -1,11 +1,8 @@
-// Regex -> NFA engine (Thompson's construction)
-// Pipeline: tokenize -> add explicit concat -> infix to postfix -> build NFA
-
 function tokenize(re) {
   const tokens = [];
   for (let i = 0; i < re.length; i++) {
     const c = re[i];
-    if (c === '\\') {                         // escaped char is always a literal
+    if (c === '\\') {                         
       i++;
       if (i >= re.length) throw new Error('Dangling backslash at end');
       tokens.push({ type: 'char', value: re[i] });
@@ -19,7 +16,6 @@ function tokenize(re) {
   }
   return tokens;
 }
-
 function addConcat(tokens) {
   const out = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -33,7 +29,6 @@ function addConcat(tokens) {
   }
   return out;
 }
-
 const PREC = { '|': 1, '.': 2, '*': 3, '+': 3, '?': 3 };
 
 function toPostfix(tokens) {
@@ -62,7 +57,6 @@ function toPostfix(tokens) {
   }
   return out;
 }
-
 function buildNFA(postfix) {
   let id = 0;
   const transitions = [];
@@ -87,14 +81,14 @@ function buildNFA(postfix) {
       edge(s, A.start); edge(s, B.start);
       edge(A.accept, f); edge(B.accept, f);
       stack.push({ start: s, accept: f });
-    } else {                                  // * + ?
+    } else {                                  
       const A = stack.pop();
       if (!A) throw new Error(`"${t.value}" has nothing to repeat`);
       const s = newState(), f = newState();
       edge(s, A.start);
       edge(A.accept, f);
-      if (t.value !== '?') edge(A.accept, A.start); // loop back for * and +
-      if (t.value !== '+') edge(s, f);              // skip for * and ?
+      if (t.value !== '?') edge(A.accept, A.start); 
+      if (t.value !== '+') edge(s, f);             
       stack.push({ start: s, accept: f });
     }
   }
@@ -109,8 +103,6 @@ function regexToNFA(re) {
   nfa.postfix = postfix.map(t => (t.type === 'eps' ? 'ε' : t.value)).join(' ');
   return nfa;
 }
-
-// ---- Simulation ----
 function epsClosure(nfa, set) {
   const stack = [...set], closure = new Set(set);
   while (stack.length) {
