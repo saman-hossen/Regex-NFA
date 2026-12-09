@@ -1,10 +1,3 @@
-"""
-Regex -> NFA converter (Thompson's construction)
-
-Pipeline: tokenize -> add explicit concat -> infix to postfix -> build NFA
-Run:  python regex_nfa.py
-"""
-
 EPS = 'ε'
 OPS = '|*+?()'
 PREC = {'|': 1, '.': 2, '*': 3, '+': 3, '?': 3}
