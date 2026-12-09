@@ -75,42 +75,208 @@ th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}
 </div>
 </main>
 
-<script>
-// ===== Backend logic (same as backend/regex-nfa.js) =====
-function tokenize(re){const t=[];for(let i=0;i<re.length;i++){const c=re[i];
- if(c==='\\'){i++;if(i>=re.length)throw new Error('Dangling backslash at end');t.push({type:'char',value:re[i]});}
- else if(c==='ε')t.push({type:'eps'});
- else if('|*+?()'.includes(c))t.push({type:'op',value:c});
- else t.push({type:'char',value:c});}return t;}
-function addConcat(tk){const o=[];for(let i=0;i<tk.length;i++){const c=tk[i];o.push(c);const n=tk[i+1];if(!n)break;
- const l=c.type!=='op'||[')','*','+','?'].includes(c.value);const r=n.type!=='op'||n.value==='(';
- if(l&&r)o.push({type:'op',value:'.'});}return o;}
-const PREC={'|':1,'.':2,'*':3,'+':3,'?':3};
-function toPostfix(tk){const out=[],st=[];for(const t of tk){
- if(t.type!=='op'){out.push(t);continue;}const v=t.value;
- if(v==='(')st.push(t);
- else if(v===')'){while(st.length&&st[st.length-1].value!=='(')out.push(st.pop());
-  if(!st.length)throw new Error('Mismatched parentheses: extra )');st.pop();}
- else{while(st.length){const top=st[st.length-1];if(top.value!=='('&&PREC[top.value]>=PREC[v])out.push(st.pop());else break;}st.push(t);}}
- while(st.length){const t=st.pop();if(t.value==='(')throw new Error('Mismatched parentheses: missing )');out.push(t);}return out;}
-function buildNFA(pf){let id=0;const tr=[];const ns=()=>id++;const ed=(f,t,s='ε')=>tr.push({from:f,to:t,symbol:s});const stack=[];
- for(const t of pf){
-  if(t.type==='char'||t.type==='eps'){const s=ns(),f=ns();ed(s,f,t.type==='char'?t.value:'ε');stack.push({start:s,accept:f});}
-  else if(t.value==='.'){const B=stack.pop(),A=stack.pop();if(!A||!B)throw new Error('Invalid expression');ed(A.accept,B.start);stack.push({start:A.start,accept:B.accept});}
-  else if(t.value==='|'){const B=stack.pop(),A=stack.pop();if(!A||!B)throw new Error('"|" needs an expression on both sides');
-   const s=ns(),f=ns();ed(s,A.start);ed(s,B.start);ed(A.accept,f);ed(B.accept,f);stack.push({start:s,accept:f});}
-  else{const A=stack.pop();if(!A)throw new Error('"'+t.value+'" has nothing to repeat');const s=ns(),f=ns();
-   ed(s,A.start);ed(A.accept,f);if(t.value!=='?')ed(A.accept,A.start);if(t.value!=='+')ed(s,f);stack.push({start:s,accept:f});}}
- if(stack.length!==1)throw new Error('Invalid expression');
- return{states:[...Array(id).keys()],start:stack[0].start,accept:stack[0].accept,transitions:tr};}
-function regexToNFA(re){if(!re.length)throw new Error('Enter a regular expression');const pf=toPostfix(addConcat(tokenize(re)));
- const nfa=buildNFA(pf);nfa.postfix=pf.map(t=>t.type==='eps'?'ε':t.value).join(' ');return nfa;}
-function closure(n,set){const st=[...set],c=new Set(set);while(st.length){const s=st.pop();for(const e of n.transitions)if(e.from===s&&e.symbol==='ε'&&!c.has(e.to)){c.add(e.to);st.push(e.to);}}return c;}
-function run(n,str){let cur=closure(n,new Set([n.start]));for(const ch of str){const nx=new Set();for(const s of cur)for(const e of n.transitions)if(e.from===s&&e.symbol===ch)nx.add(e.to);cur=closure(n,nx);}
- return{ok:cur.has(n.accept),active:cur};}
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script type="text/x-python" id="pysrc">
+"""
+Regex -> NFA converter (Thompson's construction)
 
+Pipeline: tokenize -> add explicit concat -> infix to postfix -> build NFA
+Run:  python regex_nfa.py
+"""
+
+EPS = 'ε'
+OPS = '|*+?()'
+PREC = {'|': 1, '.': 2, '*': 3, '+': 3, '?': 3}
+
+
+# ---------- Step 1: Tokenize ----------
+def tokenize(regex):
+    tokens = []
+    i = 0
+    while i < len(regex):
+        c = regex[i]
+        if c == '\\':                          # escaped char is always a literal
+            i += 1
+            if i >= len(regex):
+                raise ValueError('Dangling backslash at end')
+            tokens.append(('char', regex[i]))
+        elif c == EPS:
+            tokens.append(('eps', EPS))
+        elif c in OPS:
+            tokens.append(('op', c))
+        else:
+            tokens.append(('char', c))
+        i += 1
+    return tokens
+
+
+# ---------- Step 2: Insert explicit concatenation ----------
+def add_concat(tokens):
+    out = []
+    for i, cur in enumerate(tokens):
+        out.append(cur)
+        if i + 1 >= len(tokens):
+            break
+        nxt = tokens[i + 1]
+        left_ok = cur[0] != 'op' or cur[1] in ')*+?'
+        right_ok = nxt[0] != 'op' or nxt[1] == '('
+        if left_ok and right_ok:
+            out.append(('op', '.'))
+    return out
+
+
+# ---------- Step 3: Infix -> Postfix (Shunting-yard) ----------
+def to_postfix(tokens):
+    out, stack = [], []
+    for t in tokens:
+        if t[0] != 'op':
+            out.append(t)
+            continue
+        v = t[1]
+        if v == '(':
+            stack.append(t)
+        elif v == ')':
+            while stack and stack[-1][1] != '(':
+                out.append(stack.pop())
+            if not stack:
+                raise ValueError('Mismatched parentheses: extra )')
+            stack.pop()
+        else:
+            while stack and stack[-1][1] != '(' and PREC[stack[-1][1]] >= PREC[v]:
+                out.append(stack.pop())
+            stack.append(t)
+    while stack:
+        t = stack.pop()
+        if t[1] == '(':
+            raise ValueError('Mismatched parentheses: missing )')
+        out.append(t)
+    return out
+
+
+# ---------- Step 4: Thompson's construction ----------
+class NFA:
+    def __init__(self):
+        self.count = 0
+        self.transitions = []                  # (from, to, symbol)
+        self.start = None
+        self.accept = None
+
+    def new_state(self):
+        self.count += 1
+        return self.count - 1
+
+    def edge(self, f, t, symbol=EPS):
+        self.transitions.append((f, t, symbol))
+
+
+def build_nfa(postfix):
+    nfa = NFA()
+    stack = []                                 # fragments: (start, accept)
+
+    for kind, v in postfix:
+        if kind in ('char', 'eps'):
+            s, f = nfa.new_state(), nfa.new_state()
+            nfa.edge(s, f, v if kind == 'char' else EPS)
+            stack.append((s, f))
+        elif v == '.':
+            if len(stack) < 2:
+                raise ValueError('Invalid expression')
+            b, a = stack.pop(), stack.pop()
+            nfa.edge(a[1], b[0])
+            stack.append((a[0], b[1]))
+        elif v == '|':
+            if len(stack) < 2:
+                raise ValueError('"|" needs an expression on both sides')
+            b, a = stack.pop(), stack.pop()
+            s, f = nfa.new_state(), nfa.new_state()
+            nfa.edge(s, a[0]); nfa.edge(s, b[0])
+            nfa.edge(a[1], f); nfa.edge(b[1], f)
+            stack.append((s, f))
+        else:                                  # * + ?
+            if not stack:
+                raise ValueError(f'"{v}" has nothing to repeat')
+            a = stack.pop()
+            s, f = nfa.new_state(), nfa.new_state()
+            nfa.edge(s, a[0])
+            nfa.edge(a[1], f)
+            if v != '?':
+                nfa.edge(a[1], a[0])           # loop back for * and +
+            if v != '+':
+                nfa.edge(s, f)                 # skip for * and ?
+            stack.append((s, f))
+
+    if len(stack) != 1:
+        raise ValueError('Invalid expression')
+    nfa.start, nfa.accept = stack[0]
+    return nfa
+
+
+def regex_to_nfa(regex):
+    if not regex:
+        raise ValueError('Enter a regular expression')
+    postfix = to_postfix(add_concat(tokenize(regex)))
+    nfa = build_nfa(postfix)
+    nfa.postfix = ' '.join(v for _, v in postfix)
+    return nfa
+
+
+# ---------- Simulation ----------
+def eps_closure(nfa, states):
+    closure = set(states)
+    stack = list(states)
+    while stack:
+        s = stack.pop()
+        for f, t, sym in nfa.transitions:
+            if f == s and sym == EPS and t not in closure:
+                closure.add(t)
+                stack.append(t)
+    return closure
+
+
+def accepts(nfa, string):
+    current = eps_closure(nfa, {nfa.start})
+    for ch in string:
+        nxt = {t for f, t, sym in nfa.transitions if f in current and sym == ch}
+        current = eps_closure(nfa, nxt)
+    return nfa.accept in current
+
+
+
+import json
+
+def _dict(n):
+    return {'states': list(range(n.count)), 'start': n.start, 'accept': n.accept, 'postfix': n.postfix,
+            'transitions': [{'from': f, 'to': t, 'symbol': s} for f, t, s in n.transitions]}
+
+def nfa_json(regex):
+    try:
+        return json.dumps(_dict(regex_to_nfa(regex)))
+    except ValueError as e:
+        return json.dumps({'error': str(e)})
+
+def test_json(regex, text):
+    try:
+        n = regex_to_nfa(regex)
+    except ValueError as e:
+        return json.dumps({'error': str(e)})
+    cur = eps_closure(n, {n.start})
+    for ch in text:
+        cur = eps_closure(n, {t for f, t, s in n.transitions if f in cur and s == ch})
+    return json.dumps({'accepted': n.accept in cur, 'active': sorted(cur)})
+</script>
+<script>
+const $=id=>document.getElementById(id);
+// Logic runs in Python (see <script id="pysrc">) via Pyodide, inside the browser. No server needed.
+let PY=null;
+const pyReady=(async()=>{
+ $('err').textContent='Loading Python (first load takes a few seconds)...';
+ const pyodide=await loadPyodide();
+ await pyodide.runPythonAsync(document.getElementById('pysrc').textContent);
+ PY={nfa:pyodide.globals.get('nfa_json'),test:pyodide.globals.get('test_json')};
+ $('err').textContent='';
+})();
 // ===== Frontend =====
-const $=id=>document.getElementById(id);let NFA=null;
+let NFA=null;
 const SVGNS='http://www.w3.org/2000/svg';
 function el(n,a,p){const e=document.createElementNS(SVGNS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
 
@@ -152,16 +318,19 @@ function draw(n,active){
 function table(n){const t=$('tbl');t.innerHTML='<tr><th>From</th><th>Symbol</th><th>To</th></tr>'+
  n.transitions.map(e=>`<tr><td>q${e.from}</td><td>${e.symbol.replace(/</g,'&lt;')}</td><td>q${e.to}</td></tr>`).join('');}
 
-function build(){
- const re=$('re').value;$('err').textContent='';$('res').textContent='';$('res').className='';
- try{NFA=regexToNFA(re);}catch(e){NFA=null;$('err').textContent=e.message;return;}
+let seq=0;
+async function build(){
+ await pyReady;const re=$('re').value;const my=++seq;$('err').textContent='';$('res').textContent='';$('res').className='';
+ const d=JSON.parse(PY.nfa(re));if(my!==seq)return;
+ if(d.error){NFA=null;$('err').textContent=d.error;return;}
+ NFA=d;
  $('pf').textContent=NFA.postfix;$('ns').textContent=NFA.states.length;$('nt').textContent=NFA.transitions.length;
  $('st').textContent='q'+NFA.start;$('ac').textContent='q'+NFA.accept;
  draw(NFA);table(NFA);
 }
-function test(){if(!NFA)return;const s=$('test').value;const r=run(NFA,s);
- draw(NFA,r.active);const d=$('res');d.className=r.ok?'ok':'no';
- d.textContent=(s===''?'ε (empty string)':'"'+s+'"')+(r.ok?' is accepted':' is rejected');}
+function test(){if(!NFA||!PY)return;const s=$('test').value;const r=JSON.parse(PY.test($('re').value,s));
+ draw(NFA,new Set(r.active));const d=$('res');d.className=r.accepted?'ok':'no';
+ d.textContent=(s===''?'ε (empty string)':'"'+s+'"')+(r.accepted?' is accepted':' is rejected');}
 
 ['(a|b)*abb','a(b|c)*','(ab)*','0+','colou?r','cat|dog','(a|ε)b','a\\+b'].forEach(x=>{
  const b=document.createElement('button');b.className='chip';b.type='button';b.textContent=x;
