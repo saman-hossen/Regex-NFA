@@ -1,185 +1,104 @@
 EPS = 'ε'
-OPS = '|*+?()'
 PREC = {'|': 1, '.': 2, '*': 3, '+': 3, '?': 3}
 
-
-# ---------- Step 1: Tokenize ----------
-def tokenize(regex):
-    tokens = []
-    i = 0
-    while i < len(regex):
-        c = regex[i]
-        if c == '\\':                          # escaped char is always a literal
+def tokenize(re):
+    toks, i = [], 0
+    while i < len(re):
+        if re[i] == '\\':
             i += 1
-            if i >= len(regex):
-                raise ValueError('Dangling backslash at end')
-            tokens.append(('char', regex[i]))
-        elif c == EPS:
-            tokens.append(('eps', EPS))
-        elif c in OPS:
-            tokens.append(('op', c))
+            if i == len(re): raise ValueError('Dangling \\')
+            toks.append(('c', re[i]))
+        elif re[i] == EPS:
+            toks.append(('e', EPS))
+        elif re[i] in '|*+?()':
+            toks.append(('o', re[i]))
         else:
-            tokens.append(('char', c))
+            toks.append(('c', re[i]))
         i += 1
-    return tokens
 
-
-# ---------- Step 2: Insert explicit concatenation ----------
-def add_concat(tokens):
     out = []
-    for i, cur in enumerate(tokens):
+    for j, cur in enumerate(toks):
         out.append(cur)
-        if i + 1 >= len(tokens):
-            break
-        nxt = tokens[i + 1]
-        left_ok = cur[0] != 'op' or cur[1] in ')*+?'
-        right_ok = nxt[0] != 'op' or nxt[1] == '('
-        if left_ok and right_ok:
-            out.append(('op', '.'))
+        if j + 1 < len(toks):
+            nxt = toks[j + 1]
+            if (cur[0] != 'o' or cur[1] in ')*+?') and (nxt[0] != 'o' or nxt[1] == '('):
+                out.append(('o', '.'))
     return out
 
-
-# ---------- Step 3: Infix -> Postfix (Shunting-yard) ----------
-def to_postfix(tokens):
-    out, stack = [], []
-    for t in tokens:
-        if t[0] != 'op':
-            out.append(t)
-            continue
-        v = t[1]
-        if v == '(':
-            stack.append(t)
+def to_postfix(toks):
+    out, st = [], []
+    for k, v in toks:
+        if k != 'o':
+            out.append((k, v))
+        elif v == '(':
+            st.append(v)
         elif v == ')':
-            while stack and stack[-1][1] != '(':
-                out.append(stack.pop())
-            if not stack:
-                raise ValueError('Mismatched parentheses: extra )')
-            stack.pop()
+            while st and st[-1] != '(': out.append(('o', st.pop()))
+            if not st: raise ValueError('Extra )')
+            st.pop()
         else:
-            while stack and stack[-1][1] != '(' and PREC[stack[-1][1]] >= PREC[v]:
-                out.append(stack.pop())
-            stack.append(t)
-    while stack:
-        t = stack.pop()
-        if t[1] == '(':
-            raise ValueError('Mismatched parentheses: missing )')
-        out.append(t)
+            while st and st[-1] != '(' and PREC[st[-1]] >= PREC[v]:
+                out.append(('o', st.pop()))
+            st.append(v)
+    while st:
+        if st[-1] == '(': raise ValueError('Missing )')
+        out.append(('o', st.pop()))
     return out
-
-
-# ---------- Step 4: Thompson's construction ----------
-class NFA:
-    def __init__(self):
-        self.count = 0
-        self.transitions = []                  # (from, to, symbol)
-        self.start = None
-        self.accept = None
-
-    def new_state(self):
-        self.count += 1
-        return self.count - 1
-
-    def edge(self, f, t, symbol=EPS):
-        self.transitions.append((f, t, symbol))
-
 
 def build_nfa(postfix):
-    nfa = NFA()
-    stack = []                                 # fragments: (start, accept)
+    n, edges, st = 0, [], []
+    new_s = lambda: (n := n + 1) - 1
+    edge = lambda a, b, s=EPS: edges.append((a, b, s))
 
-    for kind, v in postfix:
-        if kind in ('char', 'eps'):
-            s, f = nfa.new_state(), nfa.new_state()
-            nfa.edge(s, f, v if kind == 'char' else EPS)
-            stack.append((s, f))
+    for k, v in postfix:
+        if k in ('c', 'e'):
+            s, f = new_s(), new_s()
+            edge(s, f, v if k == 'c' else EPS)
+            st.append((s, f))
         elif v == '.':
-            if len(stack) < 2:
-                raise ValueError('Invalid expression')
-            b, a = stack.pop(), stack.pop()
-            nfa.edge(a[1], b[0])
-            stack.append((a[0], b[1]))
+            b, a = st.pop(), st.pop()
+            edge(a[1], b[0])
+            st.append((a[0], b[1]))
         elif v == '|':
-            if len(stack) < 2:
-                raise ValueError('"|" needs an expression on both sides')
-            b, a = stack.pop(), stack.pop()
-            s, f = nfa.new_state(), nfa.new_state()
-            nfa.edge(s, a[0]); nfa.edge(s, b[0])
-            nfa.edge(a[1], f); nfa.edge(b[1], f)
-            stack.append((s, f))
-        else:                                  # * + ?
-            if not stack:
-                raise ValueError(f'"{v}" has nothing to repeat')
-            a = stack.pop()
-            s, f = nfa.new_state(), nfa.new_state()
-            nfa.edge(s, a[0])
-            nfa.edge(a[1], f)
-            if v != '?':
-                nfa.edge(a[1], a[0])           # loop back for * and +
-            if v != '+':
-                nfa.edge(s, f)                 # skip for * and ?
-            stack.append((s, f))
+            b, a = st.pop(), st.pop()
+            s, f = new_s(), new_s()
+            edge(s, a[0]); edge(s, b[0]); edge(a[1], f); edge(b[1], f)
+            st.append((s, f))
+        else:  # * + ?
+            a = st.pop()
+            s, f = new_s(), new_s()
+            edge(s, a[0]); edge(a[1], f)
+            if v != '?': edge(a[1], a[0])
+            if v != '+': edge(s, f)
+            st.append((s, f))
 
-    if len(stack) != 1:
-        raise ValueError('Invalid expression')
-    nfa.start, nfa.accept = stack[0]
-    return nfa
+    start, accept = st.pop()
+    return n, edges, start, accept
 
+def eps_close(edges, states):
+    seen, st = set(states), list(states)
+    while st:
+        cur = st.pop()
+        for f, t, sym in edges:
+            if f == cur and sym == EPS and t not in seen:
+                seen.add(t); st.append(t)
+    return seen
 
-def regex_to_nfa(regex):
-    if not regex:
-        raise ValueError('Enter a regular expression')
-    postfix = to_postfix(add_concat(tokenize(regex)))
-    nfa = build_nfa(postfix)
-    nfa.postfix = ' '.join(v for _, v in postfix)
-    return nfa
+def accepts(nfa, text):
+    _, edges, start, accept = nfa
+    cur = eps_close(edges, {start})
+    for ch in text:
+        nxt = {t for f, t, sym in edges if f in cur and sym == ch}
+        cur = eps_close(edges, nxt)
+    return accept in cur
 
-
-# ---------- Simulation ----------
-def eps_closure(nfa, states):
-    closure = set(states)
-    stack = list(states)
-    while stack:
-        s = stack.pop()
-        for f, t, sym in nfa.transitions:
-            if f == s and sym == EPS and t not in closure:
-                closure.add(t)
-                stack.append(t)
-    return closure
-
-
-def accepts(nfa, string):
-    current = eps_closure(nfa, {nfa.start})
-    for ch in string:
-        nxt = {t for f, t, sym in nfa.transitions if f in current and sym == ch}
-        current = eps_closure(nfa, nxt)
-    return nfa.accept in current
-
-
-# ---------- Terminal interface ----------
 def main():
-    print('Regex -> NFA (Thompson). Operators: | * + ? ( ) ε and escapes like \\+')
-    regex = input('Regex: ').strip()
-    try:
-        nfa = regex_to_nfa(regex)
-    except ValueError as e:
-        print('Error:', e)
-        return
-
-    print('\nPostfix :', nfa.postfix)
-    print('States  :', nfa.count, '(q0 to q%d)' % (nfa.count - 1))
-    print('Start   : q%d' % nfa.start)
-    print('Accept  : q%d' % nfa.accept)
-    print('\n%-8s %-8s %-8s' % ('From', 'Symbol', 'To'))
-    for f, t, sym in nfa.transitions:
-        print('%-8s %-8s %-8s' % ('q%d' % f, sym, 'q%d' % t))
-
-    print('\nTest strings (empty line to quit):')
-    while True:
-        s = input('> ')
-        if s == '':
-            break
+    re = input('Regex: ').strip()
+    pf = to_postfix(tokenize(re))
+    nfa = build_nfa(pf)
+    print('Postfix:', ' '.join(v for _, v in pf))
+    while (s := input('> ')) != '':
         print('accepted' if accepts(nfa, s) else 'rejected')
-
 
 if __name__ == '__main__':
     main()
